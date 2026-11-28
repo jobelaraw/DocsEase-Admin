@@ -4,11 +4,10 @@
 //
 // Add the admin panel's domain here when it is served from somewhere new.
 const ALLOWED_ORIGINS = [
-  // Admin panel on Vercel (production)
+  "https://gabayan-admin-portal-x7k2.onrender.com",
   "https://gabayan-admin-portal-m4q9.vercel.app",
   "https://docsease-efacc.web.app",
   "https://docsease-efacc.firebaseapp.com",
-  // Local testing (any port), e.g. Live Server or the Firebase emulators
   /^https:\/\/gabayan-admin-portal-m4q9-[a-z0-9]+-direct-scion\.vercel\.app$/,
   /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/
 ];
