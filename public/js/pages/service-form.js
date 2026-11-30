@@ -6,7 +6,7 @@
 import { startPage } from '../core/page.js';
 import { html, render, $ } from '../core/dom.js';
 import { logActivity } from '../core/activity-log.js';
-import { notifySuperAdminDeleteRequest } from '../core/email.js';
+import { notifySuperAdminDeleteRequest, sendRequestReceived } from '../core/email.js';
 import { TRASH_RETENTION_DAYS } from '../core/constants.js';
 import { toast, confirm } from '../components/toast.js';
 import { comboBox } from '../components/combo-box.js';
@@ -267,6 +267,7 @@ async function main() {
       }
       logActivity('service_delete_requested', details);
       notifySuperAdminDeleteRequest(session.name, name, office.name);
+      sendRequestReceived(session.email, session.name, 'service deletion', [['Service', name], ['Office', office.name]]);
       guard.release();
       await toast.success('Request Sent', 'Your deletion request was sent to the Super Admin. The service will be removed once it is approved.');
       location.href = officePage();
