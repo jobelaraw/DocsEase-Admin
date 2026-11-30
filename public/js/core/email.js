@@ -23,6 +23,16 @@ function emailjs() {
   return client;
 }
 
+// EmailJS limits how fast requests may arrive, so emails are sent one after another
+// with a short gap (two sent at the same instant could get one rejected).
+const SEND_GAP_MS = 1100;
+let sendQueue = Promise.resolve();
+function enqueue(task) {
+  const run = sendQueue.then(task);
+  sendQueue = run.then(() => new Promise((r) => setTimeout(r, SEND_GAP_MS)), () => new Promise((r) => setTimeout(r, SEND_GAP_MS)));
+  return run;
+}
+
 // details: [['Office', 'Treasury'], ['Email', 'a@b.c']] -> escaped "Office: ...<br>Email: ..."
 function detailLines(rows) {
   return rows.map(([label, value]) => `${escapeHtml(label)}: ${escapeHtml(value || '-')}`).join('<br>');
@@ -36,7 +46,7 @@ export async function sendNotification({ toEmail, toName, subject, heading, stat
   }
   try {
     const lib = await emailjs();
-    await lib.send(SERVICE_ID, NOTIFY_TEMPLATE_ID, {
+    await enqueue(() => lib.send(SERVICE_ID, NOTIFY_TEMPLATE_ID, {
       to_email: toEmail,
       to_name: toName || 'there',
       subject,
@@ -45,7 +55,7 @@ export async function sendNotification({ toEmail, toName, subject, heading, stat
       status_color: statusColor,
       status_message: message,
       details: Array.isArray(details) ? detailLines(details) : ''
-    });
+    }));
     return true;
   } catch (error) {
     console.error(`[email] failed to send "${subject}"`, error);
@@ -128,6 +138,19 @@ export function sendRequestCompleted(toEmail, name, what, approved, details = []
     message: approved
       ? `Your ${what} request has been approved and completed.`
       : `Your ${what} request was not approved. Please contact your Super Admin if you have questions.`,
+    details
+  });
+}
+
+export function sendRequestReceived(toEmail, name, what, details = []) {
+  return sendNotification({
+    toEmail,
+    toName: name,
+    subject: `GaBayan - Your ${what} request is under review`,
+    heading: 'Request Update',
+    statusTitle: 'Under Review',
+    statusColor: '#2057CE',
+    message: `We received your ${what} request. A Super Admin is reviewing it now. You will get another email once a decision is made.`,
     details
   });
 }
