@@ -3,10 +3,13 @@
 //   const session = await requireAdmin();
 //   session -> { uid, email, name, role, status, office, officeId, photoURL }
 //
-// Rules (same on every page): signed out, no admin record, pending or deactivated
-// -> login page; a normal admin on a Super Admin page -> where shell.js says.
+// Rules (same on every page): signed out -> login page; signed in but no admin
+// record, pending or deactivated -> signed out, login page says why; a normal
+// admin on a Super Admin page -> where shell.js says. If the admin record cannot
+// be read (offline, Firestore unreachable) the admin is NOT signed out: the last
+// confirmed session is used, or the page offers to try again.
 import { auth, db, clearLocalData } from './firebase.js';
-import { onAuthStateChanged, signOut as firebaseSignOut } from './sdk/auth.js';
+import { signOut as firebaseSignOut } from './sdk/auth.js';
 import { doc, getDoc, collection, query, where, limit, getDocs } from './sdk/firestore.js';
 import { clearCache } from './cache.js';
 
@@ -33,13 +36,29 @@ function publish(session) {
   listeners.forEach((cb) => cb(session));
 }
 
-function firstAuthState() {
-  return new Promise((resolve) => {
-    const stop = onAuthStateChanged(auth, (user) => {
-      stop();
-      resolve(user);
-    });
-  });
+// Waits until Firebase Auth has restored the saved sign-in (if any), then returns the user.
+async function firstAuthState() {
+  await auth.authStateReady();
+  return auth.currentUser;
+}
+
+// Only these mean "this account may not read its admin record"; anything else
+// (network, unavailable, timeouts) is a passing problem and must not sign anyone out.
+function isDenied(error) {
+  return error?.code === 'permission-denied' || error?.code === 'unauthenticated';
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function loadSessionWithRetry(user, attempts = 3) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await loadSession(user);
+    } catch (error) {
+      if (isDenied(error) || attempt >= attempts) throw error;
+      await wait(700 * attempt);
+    }
+  }
 }
 
 // Office ID for an admin's office name (admins are linked to offices by name).
@@ -87,12 +106,59 @@ function redirectFor(session, { superAdminOnly }) {
   return null;
 }
 
-async function leave(session) {
-  if (!session || session.status !== 'active') {
+// Why an account may not use the admin panel (shown by the login page), or null.
+function deniedReason(session) {
+  if (!session) return 'not-admin';
+  if (session.status === 'active') return null;
+  return session.status === 'deactivated' ? 'deactivated' : 'pending';
+}
+
+async function leave(session, { superAdminOnly = false } = {}) {
+  const reason = deniedReason(session);
+  if (reason) {
     await signOut({ redirect: false });
-    return go('login.html');
+    return go('login.html?denied=' + reason);
   }
-  return go(redirectFor(session, {}));
+  return go(redirectFor(session, { superAdminOnly }) || 'dashboard.html');
+}
+
+// Re-checks in the background (used after starting from the cached session).
+function recheck(user, cached, superAdminOnly) {
+  return loadSessionWithRetry(user).then((fresh) => {
+    if (redirectFor(fresh, { superAdminOnly })) return leave(fresh, { superAdminOnly });
+    if (JSON.stringify({ ...fresh, savedAt: 0 }) !== JSON.stringify({ ...cached, savedAt: 0 })) publish(fresh);
+    else shell.saveSession({ ...cached, savedAt: Date.now() });
+  }).catch((error) => {
+    if (isDenied(error)) return leave(null);
+    console.warn('[session] background check failed:', error);
+    // Offline: check again once the connection is back.
+    window.addEventListener('online', () => recheck(user, cached, superAdminOnly), { once: true });
+  });
+}
+
+// The admin record could not be read and there is no confirmed session to fall back on.
+// Keep the admin signed in and let them retry instead of bouncing to the login page.
+function showVerifyError() {
+  const root = document.documentElement;
+  root.classList.remove('auth-checking');
+  root.classList.add('auth-failed');
+  const gate = document.createElement('div');
+  gate.className = 'auth-gate';
+  gate.setAttribute('role', 'alert');
+  gate.innerHTML =
+    '<div class="auth-gate-card">' +
+      '<h1>Could not verify your account</h1>' +
+      '<p>GaBayan could not reach the server to confirm your admin access. Check your internet connection and try again.</p>' +
+      '<div class="auth-gate-actions">' +
+        '<button type="button" class="btn btn-secondary" data-signout>Sign Out</button>' +
+        '<button type="button" class="btn btn-primary" data-retry>Try Again</button>' +
+      '</div>' +
+    '</div>';
+  gate.querySelector('[data-retry]').addEventListener('click', () => location.reload());
+  gate.querySelector('[data-signout]').addEventListener('click', () => signOut());
+  document.body.appendChild(gate);
+  window.addEventListener('online', () => location.reload(), { once: true });
+  return new Promise(() => {}); // the page does not start
 }
 
 // Waits for the signed-in admin and enforces page access. Resolves with the session.
@@ -105,24 +171,27 @@ export async function requireAdmin({ superAdminOnly = false } = {}) {
   const cached = shell.readSession();
   if (cached && cached.uid === user.uid && Date.now() - (cached.savedAt || 0) < FRESH_MS && !redirectFor(cached, { superAdminOnly })) {
     publish(cached);
-    loadSession(user).then((fresh) => {
-      if (redirectFor(fresh, { superAdminOnly })) return leave(fresh);
-      if (JSON.stringify({ ...fresh, savedAt: 0 }) !== JSON.stringify({ ...cached, savedAt: 0 })) publish(fresh);
-      else shell.saveSession({ ...cached, savedAt: Date.now() });
-    }).catch((error) => console.warn('[session] background check failed:', error));
+    recheck(user, cached, superAdminOnly);
     return cached;
   }
 
   let session;
   try {
-    session = await loadSession(user);
+    session = await loadSessionWithRetry(user);
   } catch (error) {
+    if (isDenied(error)) return leave(null);
     console.error('[session] could not load the admin record:', error);
-    await signOut({ redirect: false });
-    return go('login.html');
+    // Not reachable right now: an older confirmed session for this same account
+    // still lets the page open (Firestore rules guard the data), re-checked when online.
+    if (cached && cached.uid === user.uid && !redirectFor(cached, { superAdminOnly })) {
+      publish(cached);
+      recheck(user, cached, superAdminOnly);
+      return cached;
+    }
+    return showVerifyError();
   }
   const redirect = redirectFor(session, { superAdminOnly });
-  if (redirect) return leave(session);
+  if (redirect) return leave(session, { superAdminOnly });
   publish(session);
   return session;
 }
