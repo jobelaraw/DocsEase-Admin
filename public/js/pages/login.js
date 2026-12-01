@@ -732,6 +732,18 @@ if (new URLSearchParams(location.search).get('accountDeleted') === 'true') {
   toast.success('Account Deleted', 'Your admin account has been permanently deleted.', { button: 'OK' });
 }
 
+// Sent back here by an admin page (js/core/session.js) because this account may not use it.
+const DENIED = {
+  'not-admin': ['Access Denied', 'This account is not registered as an admin. Please sign in with an admin account.'],
+  pending: ['Pending Approval', 'Your account is still awaiting Super Admin approval.'],
+  deactivated: ['Account Deactivated', 'This account has been deactivated. Please contact the Super Admin.']
+};
+const deniedMessage = DENIED[new URLSearchParams(location.search).get('denied')];
+if (deniedMessage) {
+  history.replaceState({}, document.title, location.pathname);
+  toast.error(deniedMessage[0], deniedMessage[1], { button: 'OK' });
+}
+
 // Already signed in as an active admin? Go straight to the dashboard.
 const stopWatching = onAuthStateChanged(auth, async (user) => {
   stopWatching();
@@ -742,10 +754,13 @@ const stopWatching = onAuthStateChanged(auth, async (user) => {
       shell.saveSession(session);
       location.replace('dashboard.html');
     } else {
+      shell.saveSession(null);
       await signOut(auth);
     }
-  } catch {
-    /* stay on the login page */
+  } catch (error) {
+    // Could not read the admin record (e.g. offline): stay signed in on the login page;
+    // opening an admin page re-checks and offers to retry.
+    console.warn('[login] could not check the signed-in account:', error);
   }
 });
 

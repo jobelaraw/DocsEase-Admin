@@ -223,6 +223,7 @@
   // ---------- Public API for page modules ----------
   function applySession(session) {
     saveSession(session);
+    root.classList.remove('auth-checking');
     root.classList.toggle('is-super-admin', isSuperAdmin(session));
     document.querySelectorAll('app-sidebar').forEach(function (el) { if (el.render) el.render(session); });
     document.querySelectorAll('app-topbar').forEach(function (el) { if (el.render) el.render(session); });
@@ -256,6 +257,12 @@
     closeDrawer: closeDrawer,
     currentPage: currentPage
   };
+
+  // Admin pages stay hidden behind a loading screen until js/core/session.js has
+  // confirmed the signed-in admin (applySession lifts it), so a page opened by
+  // typing its URL never flashes before Firebase Auth has answered.
+  var PUBLIC_PAGES = { 'login.html': true, 'index.html': true };
+  if (!PUBLIC_PAGES[currentPage()]) root.classList.add('auth-checking');
 
   // Before first paint: collapsed state and the cached role.
   if (read(localStorage, KEYS.collapsed) === '1') root.classList.add('sidebar-collapsed');
