@@ -20,7 +20,7 @@ const search = $('#search');
 const TYPE_LABELS = {
   new_admin: { pending: 'Pending Admin Account', completed: 'Completed Admin Account' },
   delete_admin: { pending: 'Pending Admin Deleted Account', completed: 'Completed Admin Deleted Account' },
-  delete_service: { pending: 'Pending Deleted Service', completed: 'Completed Deleted Service' }
+  delete_service: { pending: 'Pending Delete Service', completed: 'Completed Deleted Service' }
 };
 
 const state = {
@@ -257,7 +257,7 @@ function drawFilters() {
   const status = state.tab === 'completed' ? 'completed' : 'pending';
   const filters = deleted
     ? [['all', 'All'], ['office', 'Deleted Offices'], ['service', 'Deleted Services']]
-    : [['all', 'All'], ...Object.entries(TYPE_LABELS).map(([type, labels]) => [type, labels[status]])];
+    : [['all', 'All'], ...Object.entries(TYPE_LABELS).filter(([type]) => type !== 'delete_admin').map(([type, labels]) => [type, labels[status]])];
   const active = deleted ? state.kind : state.type;
   render($('#type-filters'), html`${filters.map(([value, label]) => html`
     <button type="button" class="pill-filter ${value === active ? 'active' : ''}" data-filter="${value}" aria-pressed="${value === active}">${label}</button>`)}`);
