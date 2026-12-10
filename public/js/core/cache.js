@@ -9,8 +9,10 @@
 //   "unchanged" unless the data changed since (versions are bumped by Firestore
 //   triggers: functions/src/lib/versions.js), so there are no refresh timers.
 // - Entries belong to the signed-in admin and are wiped on sign-out.
-// - personal: true keeps the entry only for this browser tab (sessionStorage),
-//   for lists with names/emails; otherwise it survives new tabs (localStorage).
+// - personal: true keeps the entry in memory only (gone when the page changes or
+//   reloads), for lists with names/emails. Nothing personal is written to the
+//   browser's storage. Other entries survive in localStorage unless
+//   PERSIST_SHARED below is false.
 const PREFIX = 'gabayan_cache:';
 
 function uid() {
@@ -18,7 +20,28 @@ function uid() {
   return session ? session.uid : 'anon';
 }
 
-const storeFor = (personal) => (personal ? sessionStorage : localStorage);
+// Set to false to keep EVERY entry in memory (nothing in browser storage at all).
+const PERSIST_SHARED = true;
+
+const memory = new Map();
+const memoryStore = {
+  getItem: (k) => (memory.has(k) ? memory.get(k) : null),
+  setItem: (k, v) => { memory.set(k, v); },
+  removeItem: (k) => { memory.delete(k); }
+};
+
+const storeFor = (personal) => (personal || !PERSIST_SHARED ? memoryStore : localStorage);
+
+// Clean-up: older versions saved personal lists in sessionStorage (and everything in
+// localStorage when PERSIST_SHARED is false). Safe to delete after a few weeks.
+(function purgeLegacy() {
+  const stores = PERSIST_SHARED ? [sessionStorage] : [sessionStorage, localStorage];
+  stores.forEach((store) => {
+    try {
+      Object.keys(store).filter((k) => k.startsWith(PREFIX)).forEach((k) => store.removeItem(k));
+    } catch { /* ignore */ }
+  });
+})();
 const fullKey = (key) => `${PREFIX}${uid()}:${key}`;
 
 export function readCache(key, { personal = false } = {}) {
@@ -45,6 +68,7 @@ export function forgetCache(key, { personal = false } = {}) {
 
 // Removes every cached entry (all admins) - called on sign-out.
 export function clearCache() {
+  memory.clear();
   [localStorage, sessionStorage].forEach((store) => {
     try {
       Object.keys(store).filter((k) => k.startsWith(PREFIX)).forEach((k) => store.removeItem(k));
