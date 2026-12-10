@@ -59,12 +59,23 @@
   }
 
   // ---------- Session hint (confirmed and refreshed by js/core/session.js) ----------
+  // The full session (including the email) lives in memory only. What is saved in
+  // sessionStorage is a small hint WITHOUT the email, so each page can draw the
+  // sidebar and top bar on first paint. js/core/session.js re-checks it on every page.
+  var HINT_FIELDS = ['uid', 'role', 'status', 'name', 'office', 'officeId', 'photoURL', 'savedAt'];
+  var currentSession = null;
+
   function readSession() {
-    try { return JSON.parse(read(localStorage, KEYS.session)) || null; } catch (e) { return null; }
+    if (currentSession) return currentSession;
+    try { return JSON.parse(read(sessionStorage, KEYS.session)) || null; } catch (e) { return null; }
   }
 
   function saveSession(session) {
-    write(localStorage, KEYS.session, session ? JSON.stringify(session) : null);
+    currentSession = session || null;
+    if (!session) return write(sessionStorage, KEYS.session, null);
+    var hint = {};
+    HINT_FIELDS.forEach(function (field) { if (session[field] !== undefined) hint[field] = session[field]; });
+    write(sessionStorage, KEYS.session, JSON.stringify(hint));
   }
 
   function isSuperAdmin(session) {
@@ -180,7 +191,7 @@
       this._start.querySelector('[data-menu]').addEventListener('click', openDrawer);
       // Only redraw the profile button when the admin's details changed
       // (js/components/profile-menu.js listens on the document, so nothing to re-wire).
-      var key = JSON.stringify(session);
+      var key = [session && session.name, session && session.role, session && session.photoURL].join('|');
       if (this._profile.dataset.session !== key) {
         this._profile.innerHTML = profileButton(session);
         this._profile.dataset.session = key;
@@ -263,6 +274,10 @@
   // typing its URL never flashes before Firebase Auth has answered.
   var PUBLIC_PAGES = { 'login.html': true, 'index.html': true };
   if (!PUBLIC_PAGES[currentPage()]) root.classList.add('auth-checking');
+
+  // Clean-up: older versions saved the whole session (with email) in localStorage.
+  // Safe to delete this line a few weeks after deploying.
+  write(localStorage, 'gabayan_session', null);
 
   // Before first paint: collapsed state and the cached role.
   if (read(localStorage, KEYS.collapsed) === '1') root.classList.add('sidebar-collapsed');

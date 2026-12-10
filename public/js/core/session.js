@@ -168,7 +168,9 @@ export async function requireAdmin({ superAdminOnly = false } = {}) {
   const user = await firstAuthState();
   if (!user) return go('login.html');
 
-  const cached = shell.readSession();
+  // shell.js keeps only a small hint (no email) in sessionStorage; the email comes from Firebase Auth.
+  const hint = shell.readSession();
+  const cached = hint && hint.uid === user.uid ? { ...hint, email: user.email || '' } : null;
   if (cached && cached.uid === user.uid && Date.now() - (cached.savedAt || 0) < FRESH_MS && !redirectFor(cached, { superAdminOnly })) {
     publish(cached);
     recheck(user, cached, superAdminOnly);
